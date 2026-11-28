@@ -159,7 +159,6 @@ const { pmblockerCommand, readState: readPmBlockerState } = require('./commands/
 const settingsCommand = require('./commands/settings');
 const soraCommand = require('./commands/sora');
 const pairCommand = require('./commands/pair');
-const mpairCommand = require('./commands/mpair');
 
 // Global settings
 global.packname = settings.packname;
@@ -443,11 +442,7 @@ async function handleMessages(sock, messageUpdate, printLog) {
                 commandExecuted = true;
                 break;
             case userMessage === '.pair' || userMessage.startsWith('.pair '):
-                await pairCommand(sock, chatId, message);
-                commandExecuted = true;
-                break;
-            case userMessage === '.mpair' || userMessage.startsWith('.mpair '):
-                await mpairCommand(sock, chatId, message, rawText.slice(6).trim());
+                await pairCommand(sock, chatId, message, rawText.trim().split(/\s+/).slice(1).join(' '));
                 commandExecuted = true;
                 break;
             case userMessage === '.simage': {
