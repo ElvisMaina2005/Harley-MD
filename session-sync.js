@@ -4,7 +4,7 @@ const { createHash } = require('crypto');
 
 const MARKER = 'harley-session-fingerprint.json';
 const PREFIX = 'HARLEY-MD:HM-';
-
+ 
 const {
     writeMarker,
     snapshotFingerprint,
