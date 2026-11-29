@@ -3,7 +3,7 @@ const BASE = 'https://harley-md-pair.onrender.com';
 const active = new Set();
 const cooldown = new Map();
 const MAX_ACTIVE = 5;
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms)); 
 const phone = jid => /^(\d{7,15})(?::\d+)?@s\.whatsapp\.net$/.exec(jid || '')?.[1];
 const normalize = jid => String(jid || '').replace(/:\d+@/, '@');
 const privateJid = jid => /^\d+(?::\d+)?@(s\.whatsapp\.net|lid)$/.test(jid || '');
