@@ -18,6 +18,7 @@ const { Boom } = require('@hapi/boom')
 require('dotenv').config();
 const { importSession } = require('./session-import');
 const { createSessionSync } = require('./session-sync');
+const { useCompactAuthState } = require('./session-store');
 const { startDailyGreetings, stopDailyGreetings } = require('./lib/dailyGreetings');
 const { startUpdateNotifier, stopUpdateNotifier } = require('./lib/updateNotifier');
 const fs = require('fs')
@@ -32,7 +33,6 @@ const { imageToWebp, videoToWebp, writeExifImg, writeExifVid } = require('./lib/
 const { smsg, isUrl, generateMessageTag, getBuffer, getSizeMedia, fetch, await, sleep, reSize } = require('./lib/myfunc')
 const {
     default: makeWASocket,
-    useMultiFileAuthState,
     DisconnectReason,
     fetchLatestBaileysVersion,
     generateForwardMessageContent,
@@ -71,14 +71,15 @@ setInterval(() => {
     }
 }, 60_000) // every 1 minute
 
-// Memory monitoring - Restart if RAM gets too high
+// Memory monitoring - gracefully restart if RAM gets too high.
 setInterval(() => {
-    const used = process.memoryUsage().rss / 1024 / 1024
+    const used = process.memoryUsage().rss / 1024 / 1024;
+
     if (used > 400) {
-        console.log('⚠️ RAM too high (>400MB), restarting bot...')
-        process.exit(1) // Panel will auto-restart
+        console.error('[MEMORY] RAM exceeded 400MB. Requesting graceful restart.');
+        void gracefulShutdown('RAM limit exceeded');
     }
-}, 30_000) // check every 30 seconds
+}, 30_000);
 
 let phoneNumber = process.env.BOT_OWNER_NUMBER || '';
 let owner = JSON.parse(fs.readFileSync('./data/owner.json'))
@@ -102,9 +103,87 @@ const question = (text) => {
 
 
 let activeSocket = null;
+let activeSessionSync = null;
 let starting = false;
 let reconnectTimer = null;
 let halted = false;
+let shuttingDown = false;
+let shutdownPromise = null;
+
+async function gracefulShutdown(reason = 'process shutdown') {
+    if (shutdownPromise) return shutdownPromise;
+
+    shuttingDown = true;
+    halted = true;
+
+    shutdownPromise = (async () => {
+        console.log(`[SHUTDOWN] Starting graceful shutdown: ${reason}`);
+
+        let exitCode = 0;
+
+        if (reconnectTimer) {
+            clearTimeout(reconnectTimer);
+            reconnectTimer = null;
+        }
+
+        const socket = activeSocket;
+
+        const cleanupTasks = [
+            ['daily greetings', () => stopDailyGreetings(socket)],
+            ['update notifier', () => stopUpdateNotifier(socket)],
+            ['group management', () => groupManagement.stop(socket)],
+            ['member greetings', () => memberGreetings.stop(socket)],
+            ['automation', () => automation.stop(socket)]
+        ];
+
+        for (const [label, cleanup] of cleanupTasks) {
+            try {
+                cleanup();
+            } catch (error) {
+                exitCode = 1;
+                console.error(`[SHUTDOWN] Failed to stop ${label}:`, error.message);
+            }
+        }
+
+        try {
+            if (activeSessionSync) {
+                await activeSessionSync.flush();
+                console.log('[SHUTDOWN] Final session synchronization completed.');
+            }
+        } catch (error) {
+            exitCode = 1;
+            console.error('[SHUTDOWN] Final session synchronization failed:', error.message);
+        } finally {
+            try {
+                activeSessionSync?.stop();
+            } catch (error) {
+                exitCode = 1;
+                console.error('[SHUTDOWN] Session sync cleanup failed:', error.message);
+            }
+
+            activeSessionSync = null;
+            activeSocket = null;
+
+            try {
+                socket?.end(undefined);
+            } catch (error) {
+                exitCode = 1;
+                console.error('[SHUTDOWN] Socket cleanup failed:', error.message);
+            }
+
+            try {
+                rl?.close();
+            } catch (error) {
+                console.error('[SHUTDOWN] Readline cleanup failed:', error.message);
+            }
+
+            console.log('[SHUTDOWN] Cleanup finished.');
+            process.exit(exitCode);
+        }
+    })();
+
+    return shutdownPromise;
+}
 function scheduleReconnect() {
     if (halted || reconnectTimer) return;
     reconnectTimer = setTimeout(() => {
@@ -120,12 +199,13 @@ async function startXeonBotInc() {
     try {
         await importSession();
         let { version, isLatest } = await fetchLatestBaileysVersion()
-        const { state, saveCreds } = await useMultiFileAuthState(`./session`)
+        const { state, saveCreds } = await useCompactAuthState(join(__dirname, 'session'))
         sessionSync = createSessionSync({
             state,
             saveCreds,
             sessionId: process.env.SESSION_ID
         });
+        activeSessionSync = sessionSync;
         const persistCreds = sessionSync ? sessionSync.saveCreds : saveCreds;
         if (importedMode && state.creds.registered !== true) throw new Error('Imported credentials are not registered. Generate a fresh SESSION_ID.');
         const msgRetryCounterCache = new NodeCache()
@@ -356,12 +436,14 @@ async function startXeonBotInc() {
             clearTimeout(pairingTimer);
             activeSocket = null;
             msgRetryCounterCache.close();
+            if (shuttingDown) return;
             const statusCode = lastDisconnect?.error?.output?.statusCode;
             const errMsg = String(lastDisconnect?.error?.message || '');
             const terminal = [401, 403, 411, 440, 500, DisconnectReason.loggedOut, DisconnectReason.connectionReplaced].includes(statusCode) || /conflict|replaced/i.test(errMsg);
             console.log(`Connection closed (status ${statusCode ?? 'unknown'}).`);
             if (terminal) {
                 sessionSync?.stop();
+                if (activeSessionSync === sessionSync) activeSessionSync = null;
                 halted = true;
                 console.error('Authentication or session conflict. Session preserved. Stop the bot and check Linked Devices before restarting.');
                 return;
@@ -376,6 +458,7 @@ async function startXeonBotInc() {
                     return;
                 } finally {
                     sessionSync.stop();
+                    if (activeSessionSync === sessionSync) activeSessionSync = null;
                 }
             }
 
@@ -450,6 +533,7 @@ async function startXeonBotInc() {
     return XeonBotInc
     } catch (error) {
         sessionSync?.stop();
+        if (activeSessionSync === sessionSync) activeSessionSync = null;
         const message = String(error?.message || error);
         const permanent = /Invalid Harley-MD session prefix|Invalid session payload|Invalid session format|Invalid session file|Invalid session JSON file|Session credentials are not registered|Session credentials are incomplete|Imported credentials are not registered/.test(message);
         if (permanent) halted = true;
@@ -478,6 +562,13 @@ startXeonBotInc().catch(error => {
     console.error('Fatal error:', error)
     process.exit(1)
 })
+process.on('SIGTERM', () => {
+    void gracefulShutdown('SIGTERM');
+});
+
+process.on('SIGINT', () => {
+    void gracefulShutdown('SIGINT');
+});
 process.on('uncaughtException', (err) => {
     console.error('Uncaught Exception:', err)
 })

@@ -166,53 +166,99 @@ function snapshotFingerprint(encoded) {
 }
 
 // Export the existing local Baileys files in the pairing-site format.
+const KEY_FILE = 'signal-keys.json';
+
+function compactValidatedFiles(files) {
+    const creds = files.find(([name]) => name === 'creds.json');
+
+    if (!creds) throw new Error('Session credentials are missing.');
+
+    const keys = Object.create(null);
+    const compact = files.find(([name]) => name === KEY_FILE);
+
+    if (compact) {
+        const parsed = JSON.parse(compact[1].toString('utf8'));
+
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            throw new Error('Compact authentication key store is invalid.');
+        }
+
+        Object.assign(keys, parsed);
+    }
+
+    for (const [name, data] of files) {
+        if (name === 'creds.json' || name === KEY_FILE) continue;
+
+        const value = JSON.parse(data.toString('utf8'));
+
+        if (!Object.prototype.hasOwnProperty.call(keys, name)) {
+            keys[name] = value;
+        }
+    }
+
+    return [
+        ['creds.json', creds[1]],
+        [KEY_FILE, Buffer.from(JSON.stringify(keys), 'utf8')]
+    ];
+}
+
 function exportLocalSnapshot(directory) {
-    const files = {};
+    const credentialsPath = path.join(directory, 'creds.json');
 
-    for (const entry of fs.readdirSync(directory, {
-        withFileTypes: true
-    })) {
-        if (
-            !entry.isFile() ||
-            !/^[a-zA-Z0-9_.@+-]+\.json$/.test(entry.name) ||
-            entry.name.includes('..') ||
-            entry.name === MARKER ||
-            entry.name === 'harley-timezone.json'
-        ) {
-            continue;
-        }
+    let credentials;
+    let credentialsData;
 
-        const data = fs.readFileSync(path.join(directory, entry.name));
-
-        try {
-            JSON.parse(data.toString('utf8'));
-        } catch {
-            throw new Error(
-                'Local authentication file is invalid: ' + entry.name
-            );
-        }
-
-        files[entry.name] = data.toString('base64');
+    try {
+        credentialsData = fs.readFileSync(credentialsPath);
+        credentials = JSON.parse(credentialsData.toString('utf8'));
+    } catch {
+        throw new Error('Local session credentials are missing or invalid.');
     }
-
-    const creds = files['creds.json'];
-
-    if (!creds) {
-        throw new Error('Local session credentials are missing.');
-    }
-
-    const credentials = JSON.parse(
-        Buffer.from(creds, 'base64').toString('utf8')
-    );
 
     if (credentials.registered !== true) {
         throw new Error('Local session credentials are not registered.');
     }
 
+    const keys = Object.create(null);
+    const compactPath = path.join(directory, KEY_FILE);
+
+    if (fs.existsSync(compactPath)) {
+        const compact = JSON.parse(fs.readFileSync(compactPath, 'utf8'));
+
+        if (!compact || typeof compact !== 'object' || Array.isArray(compact)) {
+            throw new Error('Local compact authentication key store is invalid.');
+        }
+
+        Object.assign(keys, compact);
+    }
+
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+        if (
+            !entry.isFile() ||
+            entry.name === 'creds.json' ||
+            entry.name === KEY_FILE ||
+            entry.name === MARKER ||
+            entry.name === 'harley-timezone.json' ||
+            !/^[a-zA-Z0-9_.@+-]+\.json$/.test(entry.name) ||
+            entry.name.includes('..')
+        ) continue;
+
+        const value = JSON.parse(
+            fs.readFileSync(path.join(directory, entry.name), 'utf8')
+        );
+
+        if (!Object.prototype.hasOwnProperty.call(keys, entry.name)) {
+            keys[entry.name] = value;
+        }
+    }
+
     const payload = {
         version: 1,
         format: 'baileys-multi-file',
-        files
+        files: {
+            'creds.json': credentialsData.toString('base64'),
+            [KEY_FILE]: Buffer.from(JSON.stringify(keys), 'utf8').toString('base64')
+        }
     };
 
     const timezoneFile = readJson(
@@ -221,16 +267,10 @@ function exportLocalSnapshot(directory) {
 
     const timezone = validTimezone(timezoneFile?.timezone);
 
-    if (timezone) {
-        payload.metadata = { timezone };
-    }
+    if (timezone) payload.metadata = { timezone };
 
-    return Buffer.from(
-        JSON.stringify(payload),
-        'utf8'
-    ).toString('base64');
+    return Buffer.from(JSON.stringify(payload), 'utf8').toString('base64');
 }
-
 async function importSession() {
     const sessionDir = path.resolve(__dirname, 'session');
 
@@ -344,7 +384,9 @@ async function importSession() {
     );
 
     try {
-        for (const [name, data] of files) {
+        const compactFiles = compactValidatedFiles(files);
+
+        for (const [name, data] of compactFiles) {
             fs.writeFileSync(
                 path.join(staging, name),
                 data,
@@ -430,5 +472,6 @@ module.exports = {
     writeMarker,
     snapshotFingerprint,
     exportLocalSnapshot,
-    validatePayload
+    validatePayload,
+    compactValidatedFiles
 };
