@@ -17,6 +17,7 @@ require('./settings')
 const { Boom } = require('@hapi/boom')
 require('dotenv').config();
 const { importSession } = require('./session-import');
+const { createSessionSync } = require('./session-sync');
 const { startDailyGreetings, stopDailyGreetings } = require('./lib/dailyGreetings');
 const { startUpdateNotifier, stopUpdateNotifier } = require('./lib/updateNotifier');
 const fs = require('fs')
@@ -115,10 +116,17 @@ function scheduleReconnect() {
 async function startXeonBotInc() {
     if (halted || starting || activeSocket) return;
     starting = true;
+    let sessionSync = null;
     try {
         await importSession();
         let { version, isLatest } = await fetchLatestBaileysVersion()
         const { state, saveCreds } = await useMultiFileAuthState(`./session`)
+        sessionSync = createSessionSync({
+            state,
+            saveCreds,
+            sessionId: process.env.SESSION_ID
+        });
+        const persistCreds = sessionSync ? sessionSync.saveCreds : saveCreds;
         if (importedMode && state.creds.registered !== true) throw new Error('Imported credentials are not registered. Generate a fresh SESSION_ID.');
         const msgRetryCounterCache = new NodeCache()
 
@@ -152,7 +160,7 @@ async function startXeonBotInc() {
         // Save credentials when they update
         XeonBotInc.ev.on('creds.update', () => {
             if (activeSocket !== XeonBotInc) return;
-            void saveCreds().catch(error => console.error('Credential save failed:', error.message));
+            void persistCreds().catch(error => console.error('Credential save failed:', error.message));
         })
 
     store.bind(XeonBotInc.ev)
@@ -353,10 +361,24 @@ async function startXeonBotInc() {
             const terminal = [401, 403, 411, 440, 500, DisconnectReason.loggedOut, DisconnectReason.connectionReplaced].includes(statusCode) || /conflict|replaced/i.test(errMsg);
             console.log(`Connection closed (status ${statusCode ?? 'unknown'}).`);
             if (terminal) {
+                sessionSync?.stop();
                 halted = true;
                 console.error('Authentication or session conflict. Session preserved. Stop the bot and check Linked Devices before restarting.');
                 return;
             }
+
+            if (sessionSync) {
+                try {
+                    await sessionSync.flush();
+                } catch (error) {
+                    halted = true;
+                    console.error('[SESSION SYNC] Final disconnect sync failed. Automatic restart halted to protect authentication data:', error.message);
+                    return;
+                } finally {
+                    sessionSync.stop();
+                }
+            }
+
             scheduleReconnect();
         }
 
@@ -427,6 +449,7 @@ async function startXeonBotInc() {
 
     return XeonBotInc
     } catch (error) {
+        sessionSync?.stop();
         const message = String(error?.message || error);
         const permanent = /Invalid Harley-MD session prefix|Invalid session payload|Invalid session format|Invalid session file|Invalid session JSON file|Session credentials are not registered|Session credentials are incomplete|Imported credentials are not registered/.test(message);
         if (permanent) halted = true;
