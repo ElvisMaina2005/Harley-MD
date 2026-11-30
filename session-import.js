@@ -165,6 +165,43 @@ function snapshotFingerprint(encoded) {
     return fingerprint(JSON.stringify(canonical));
 }
 
+async function synchronizeLocalSnapshot(
+    remote,
+    sessionId,
+    sessionDir,
+    hash,
+    expectedRevision,
+    localSnapshot,
+    localHash
+) {
+    const update = await remote.updateSession(
+        sessionId,
+        localSnapshot,
+        expectedRevision
+    );
+
+    let revision = update.revision;
+
+    if (!update.updated) {
+        const current = await remote.retrieveSession(sessionId);
+
+        if (snapshotFingerprint(current.session) !== localHash) {
+            throw new Error(
+                'Permanent session revision conflict. Local changes were not uploaded; session startup stopped to protect authentication data.'
+            );
+        }
+
+        revision = current.revision;
+
+        console.log(
+            'Previously accepted local Harley-MD session update confirmed remotely.'
+        );
+    }
+
+    writeMarker(sessionDir, hash, revision, localHash);
+
+    return { revision, recovered: !update.updated };
+}
 // Export the existing local Baileys files in the pairing-site format.
 const KEY_FILE = 'signal-keys.json';
 
@@ -317,22 +354,13 @@ async function importSession() {
 
             if (localHash !== marker.snapshotSha256) {
                 // Only upload if the remote revision has not changed.
-                const update = await remote.updateSession(
+                await synchronizeLocalSnapshot(
+                    remote,
                     sessionId,
-                    localSnapshot,
-                    marker.revision
-                );
-
-                if (!update.updated) {
-                    throw new Error(
-                        'Permanent session revision conflict. Local changes were not uploaded; session startup stopped to protect authentication data.'
-                    );
-                }
-
-                writeMarker(
                     sessionDir,
                     hash,
-                    update.revision,
+                    marker.revision,
+                    localSnapshot,
                     localHash
                 );
 
@@ -473,5 +501,6 @@ module.exports = {
     snapshotFingerprint,
     exportLocalSnapshot,
     validatePayload,
-    compactValidatedFiles
+    compactValidatedFiles,
+    synchronizeLocalSnapshot
 };
