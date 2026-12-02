@@ -1,0 +1,26 @@
+HARLEY-MD FIRESTORE SESSION STORE
+
+Set these environment variables on the bot host:
+
+SESSION_ID=HM-XXXXXXXXXXXX
+FIREBASE_PROJECT_ID=harley-md-session-store
+FIREBASE_SERVICE_ACCOUNT=<complete service-account JSON>
+SESSION_STORE_ENCRYPTION_KEY=<64 hexadecimal characters>
+
+Use the exact same FIREBASE_SERVICE_ACCOUNT project and
+SESSION_STORE_ENCRYPTION_KEY values configured on the Pair Site. The service
+account must have Firestore read/write access in harley-md-session-store.
+Never commit the service-account JSON or encryption key.
+
+After updating package.json, run `npm install` once to install firebase-admin
+and refresh package-lock.json. Then run `npm test`. Do not use `npm ci` until
+the refreshed lockfile has been committed.
+
+SESSION_ID accepts the short HM-XXXXXXXXXXXX reference displayed by the Pair
+Site. The legacy HARLEY-MD:HM-XXXXXXXXXXXX spelling is also accepted.
+
+The bot retrieves the encrypted session at startup and synchronizes updated
+Baileys authentication snapshots to the same Firestore document using revision
+checks. If a revision conflict occurs, synchronization stops to protect the
+newer remote session. Keep the local session folder until remote restore has
+been verified.

@@ -13,7 +13,7 @@ const {
 
 const { createSessionSync } = require('../session-sync');
 
-const sessionId = 'HARLEY-MD:HM-' + 'A'.repeat(32);
+const sessionId = 'HM-' + 'A'.repeat(12);
 
 const referenceHash = createHash('sha256')
     .update(sessionId)

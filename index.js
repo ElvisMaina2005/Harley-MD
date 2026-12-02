@@ -61,22 +61,22 @@ const store = require('./lib/lightweight_store')
 // Initialize store
 store.readFromFile()
 const settings = require('./settings')
-setInterval(() => store.writeToFile(), settings.storeWriteInterval || 10000)
+const storeWriteTimer = setInterval(() => store.writeToFile(), settings.storeWriteInterval || 10000)
 
 // Memory optimization - Force garbage collection if available
-setInterval(() => {
+const garbageCollectionTimer = setInterval(() => {
     if (global.gc) {
         global.gc()
-        console.log('🧹 Garbage collection completed')
+        console.log('ðŸ§¹ Garbage collection completed')
     }
 }, 60_000) // every 1 minute
 
 // Memory monitoring - Restart if RAM gets too high
-setInterval(() => {
+const memoryMonitorTimer = setInterval(() => {
     const used = process.memoryUsage().rss / 1024 / 1024
     if (used > 400) {
-        console.log('⚠️ RAM too high (>400MB), restarting bot...')
-        process.exit(1) // Panel will auto-restart
+        console.log('RAM too high (>400MB). Starting graceful shutdown...')
+        void shutdownBot('memory threshold', 1)
     }
 }, 30_000) // check every 30 seconds
 
@@ -84,7 +84,7 @@ let phoneNumber = process.env.BOT_OWNER_NUMBER || '';
 let owner = JSON.parse(fs.readFileSync('./data/owner.json'))
 
 global.botname = "Harley-MD"
-global.themeemoji = "•"
+global.themeemoji = "â€¢"
 const importedMode = Boolean(process.env.SESSION_ID?.trim());
 const pairingCode = !importedMode && process.argv.includes('--pairing-code');
 const useMobile = process.argv.includes("--mobile")
@@ -105,8 +105,70 @@ let activeSocket = null;
 let starting = false;
 let reconnectTimer = null;
 let halted = false;
+let shuttingDown = false;
+let shutdownPromise = null;
+let activeSessionSync = null;
+let pairingTimer = null;
+async function shutdownBot(reason, exitCode = 0) {
+    if (shutdownPromise) return shutdownPromise;
+
+    shutdownPromise = (async () => {
+        console.log(`[SHUTDOWN] ${reason}. Starting graceful shutdown.`);
+        shuttingDown = true;
+        halted = true;
+
+        if (reconnectTimer) clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+
+        if (pairingTimer) clearTimeout(pairingTimer);
+        pairingTimer = null;
+
+        clearInterval(storeWriteTimer);
+        clearInterval(garbageCollectionTimer);
+        clearInterval(memoryMonitorTimer);
+
+        while (starting) {
+            await new Promise(resolve => setTimeout(resolve, 100));
+        }
+
+        const socket = activeSocket;
+        activeSocket = null;
+
+        stopDailyGreetings(socket);
+        stopUpdateNotifier(socket);
+        groupManagement.stop(socket);
+        memberGreetings.stop(socket);
+        automation.stop(socket);
+
+        try {
+            socket?.end(undefined);
+        } catch (error) {
+            console.warn('[SHUTDOWN] Socket close warning:', error.message);
+        }
+
+        try {
+            if (activeSessionSync) {
+                await activeSessionSync.flush();
+                console.log('[SHUTDOWN] Latest session synchronized.');
+            }
+        } catch (error) {
+            console.error('[SHUTDOWN] Session synchronization failed:', error.message);
+            exitCode = 1;
+        } finally {
+            activeSessionSync?.stop();
+            activeSessionSync = null;
+        }
+
+        try { rl?.close(); } catch {}
+
+        console.log('[SHUTDOWN] Shutdown complete.');
+        process.exit(exitCode);
+    })();
+
+    return shutdownPromise;
+}
 function scheduleReconnect() {
-    if (halted || reconnectTimer) return;
+    if (halted || shuttingDown || reconnectTimer) return;
     reconnectTimer = setTimeout(() => {
         reconnectTimer = null;
         if (halted || starting || activeSocket) return;
@@ -126,6 +188,14 @@ async function startXeonBotInc() {
             saveCreds,
             sessionId: process.env.SESSION_ID
         });
+        activeSessionSync = sessionSync;
+
+        if (shuttingDown) {
+            await sessionSync.flush();
+            sessionSync.stop();
+            activeSessionSync = null;
+            return;
+        }
         const persistCreds = sessionSync ? sessionSync.saveCreds : saveCreds;
         if (importedMode && state.creds.registered !== true) throw new Error('Imported credentials are not registered. Generate a fresh SESSION_ID.');
         const msgRetryCounterCache = new NodeCache()
@@ -155,7 +225,6 @@ async function startXeonBotInc() {
 
         botMode.install(XeonBotInc);
         activeSocket = XeonBotInc;
-        let pairingTimer = null;
         let connected = false;
         // Save credentials when they update
         XeonBotInc.ev.on('creds.update', () => {
@@ -178,7 +247,7 @@ async function startXeonBotInc() {
             }
             const mode = botMode.read();
             if (!botMode.allowsChat(mode,mek.key.remoteJid) && !(mode === 'groups' && mek.key.fromMe && botMode.self(XeonBotInc,mek.key.remoteJid))) return;
-            // Antibot must run before BAE5 drop — those IDs are exactly other Baileys bots
+            // Antibot must run before BAE5 drop â€” those IDs are exactly other Baileys bots
             if (mek.key?.remoteJid?.endsWith('@g.us') && !mek.key.fromMe) {
                 try {
                     await handleAntibotDetection(XeonBotInc, mek)
@@ -200,7 +269,7 @@ async function startXeonBotInc() {
                 // Only try to send error message if we have a valid chatId
                 if (mek.key && mek.key.remoteJid) {
                     await XeonBotInc.sendMessage(mek.key.remoteJid, {
-                        text: '❌ An error occurred while processing your message.',
+                        text: 'âŒ An error occurred while processing your message.',
                         contextInfo: {
                             forwardingScore: 1,
                             isForwarded: true,
@@ -264,7 +333,7 @@ async function startXeonBotInc() {
         if (!!global.phoneNumber) {
             phoneNumber = global.phoneNumber
         } else {
-            phoneNumber = await question(chalk.bgBlack(chalk.greenBright(`Please type your WhatsApp number 😍\nFormat: 254702526084 (without + or spaces) : `)))
+            phoneNumber = await question(chalk.bgBlack(chalk.greenBright(`Please type your WhatsApp number ðŸ˜\nFormat: 254702526084 (without + or spaces) : `)))
         }
 
         // Clean the phone number - remove any non-digit characters
@@ -297,11 +366,11 @@ async function startXeonBotInc() {
         const { connection, lastDisconnect, qr } = s
         
         if (qr) {
-            console.log(chalk.yellow('📱 QR Code generated. Please scan with WhatsApp.'))
+            console.log(chalk.yellow('ðŸ“± QR Code generated. Please scan with WhatsApp.'))
         }
         
         if (connection === 'connecting') {
-            console.log(chalk.yellow('🔄 Connecting to WhatsApp...'))
+            console.log(chalk.yellow('ðŸ”„ Connecting to WhatsApp...'))
         }
         
         if (connection == "open") {
@@ -314,12 +383,12 @@ async function startXeonBotInc() {
             automation.start(XeonBotInc);
             clearTimeout(pairingTimer);
             console.log(chalk.magenta(` `))
-            console.log(chalk.yellow(`🌿Connected to => ` + JSON.stringify(XeonBotInc.user, null, 2)))
+            console.log(chalk.yellow(`ðŸŒ¿Connected to => ` + JSON.stringify(XeonBotInc.user, null, 2)))
 
             try {
                 const botNumber = XeonBotInc.user.id.split(':')[0] + '@s.whatsapp.net';
                 await XeonBotInc.sendMessage(botNumber, {
-                    text: `🤖 Bot Connected Successfully!\n\n⏰ Time: ${new Date().toLocaleString()}\n✅ Status: Online and Ready!\n\n✅Make sure to join below channel`,
+                    text: `ðŸ¤– Bot Connected Successfully!\n\nâ° Time: ${new Date().toLocaleString()}\nâœ… Status: Online and Ready!\n\nâœ…Make sure to join below channel`,
                     contextInfo: {
                         forwardingScore: 1,
                         isForwarded: true,
@@ -338,11 +407,11 @@ async function startXeonBotInc() {
             if (activeSocket !== XeonBotInc || !connected) return;
             console.log(chalk.yellow(`\n\n                  ${chalk.bold.blue(`[ ${global.botname || 'Harley-MD'} ]`)}\n\n`))
             console.log(chalk.cyan(`< ================================================== >`))
-            console.log(chalk.magenta(`\n${global.themeemoji || '•'} YT CHANNEL: Elvis`))
-            console.log(chalk.magenta(`${global.themeemoji || '•'} GITHUB: elvismaina2005`))
-            console.log(chalk.magenta(`${global.themeemoji || '•'} WA NUMBER: ${owner}`))
-            console.log(chalk.magenta(`${global.themeemoji || '•'} CREDIT: Harley-MD`))
-            console.log(chalk.green(`${global.themeemoji || '•'} 🤖 Bot Connected Successfully! ✅`))
+            console.log(chalk.magenta(`\n${global.themeemoji || 'â€¢'} YT CHANNEL: Elvis`))
+            console.log(chalk.magenta(`${global.themeemoji || 'â€¢'} GITHUB: elvismaina2005`))
+            console.log(chalk.magenta(`${global.themeemoji || 'â€¢'} WA NUMBER: ${owner}`))
+            console.log(chalk.magenta(`${global.themeemoji || 'â€¢'} CREDIT: Harley-MD`))
+            console.log(chalk.green(`${global.themeemoji || 'â€¢'} ðŸ¤– Bot Connected Successfully! âœ…`))
             console.log(chalk.blue(`Bot Version: ${settings.version}`))
         }
         
@@ -360,8 +429,11 @@ async function startXeonBotInc() {
             const errMsg = String(lastDisconnect?.error?.message || '');
             const terminal = [401, 403, 411, 440, 500, DisconnectReason.loggedOut, DisconnectReason.connectionReplaced].includes(statusCode) || /conflict|replaced/i.test(errMsg);
             console.log(`Connection closed (status ${statusCode ?? 'unknown'}).`);
+            if (shuttingDown) return;
+
             if (terminal) {
                 sessionSync?.stop();
+                if (activeSessionSync === sessionSync) activeSessionSync = null;
                 halted = true;
                 console.error('Authentication or session conflict. Session preserved. Stop the bot and check Linked Devices before restarting.');
                 return;
@@ -376,6 +448,7 @@ async function startXeonBotInc() {
                     return;
                 } finally {
                     sessionSync.stop();
+                    if (activeSessionSync === sessionSync) activeSessionSync = null;
                 }
             }
 
@@ -410,7 +483,7 @@ async function startXeonBotInc() {
                     if (!antiCallNotified.has(callerJid)) {
                         antiCallNotified.add(callerJid);
                         setTimeout(() => antiCallNotified.delete(callerJid), 60000);
-                        await XeonBotInc.sendMessage(callerJid, { text: '📵 Anticall is enabled. Your call was rejected and you will be blocked.' });
+                        await XeonBotInc.sendMessage(callerJid, { text: 'ðŸ“µ Anticall is enabled. Your call was rejected and you will be blocked.' });
                     }
                 } catch {}
                 // Then: block after a short delay to ensure rejection and message are processed
@@ -450,6 +523,7 @@ async function startXeonBotInc() {
     return XeonBotInc
     } catch (error) {
         sessionSync?.stop();
+        if (activeSessionSync === sessionSync) activeSessionSync = null;
         const message = String(error?.message || error);
         const permanent = /Invalid Harley-MD session prefix|Invalid session payload|Invalid session format|Invalid session file|Invalid session JSON file|Session credentials are not registered|Session credentials are incomplete|Imported credentials are not registered/.test(message);
         if (permanent) halted = true;
@@ -478,6 +552,13 @@ startXeonBotInc().catch(error => {
     console.error('Fatal error:', error)
     process.exit(1)
 })
+process.on('SIGTERM', () => {
+    void shutdownBot('SIGTERM');
+});
+
+process.on('SIGINT', () => {
+    void shutdownBot('SIGINT');
+});
 process.on('uncaughtException', (err) => {
     console.error('Uncaught Exception:', err)
 })

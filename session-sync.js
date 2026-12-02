@@ -3,7 +3,7 @@ const path = require('path');
 const { createHash } = require('crypto');
 
 const MARKER = 'harley-session-fingerprint.json';
-const PREFIX = 'HARLEY-MD:HM-';
+const PERMANENT_REFERENCE = /^(?:HARLEY-MD:)?HM-[A-Z0-9_-]{12}$/i;
 
 const {
     writeMarker,
@@ -30,7 +30,7 @@ function createSessionSync({
 }) {
     if (
         typeof sessionId !== 'string' ||
-        !sessionId.startsWith(PREFIX)
+        !PERMANENT_REFERENCE.test(sessionId)
     ) {
         return null;
     }
@@ -231,7 +231,7 @@ function createSessionSync({
             );
         }
 
-        // Persist the new revision only after Neon confirms the update.
+        // Persist the new revision only after Firestore confirms the update.
         writeMarker(
             directory,
             hash,
@@ -313,8 +313,34 @@ function createSessionSync({
                 timer = null;
             }
 
-            schedule(0);
-            await pump();
+            if (stopped) {
+                if (running) await activeRun;
+                if (lastError) throw lastError;
+                return;
+            }
+
+            dirty = true;
+
+            while (true) {
+                if (timer) {
+                    clearTimeout(timer);
+                    timer = null;
+                }
+
+                if (running) {
+                    await activeRun;
+                } else if (dirty) {
+                    await pump();
+                } else {
+                    break;
+                }
+
+                if (lastError) throw lastError;
+
+                if (!running && !dirty && pendingWrites === 0) {
+                    break;
+                }
+            }
 
             if (lastError) throw lastError;
         },

@@ -247,7 +247,7 @@ async function importSession() {
     const hash = fingerprint(sessionId);
     const marker = readJson(path.join(sessionDir, MARKER));
 
-    const permanent = sessionId.startsWith(PERMANENT_PREFIX);
+    const permanent = /^(?:HARLEY-MD:)?HM-[A-Z0-9_-]{12}$/i.test(sessionId);
 
     if (!permanent && !sessionId.startsWith(LEGACY_PREFIX)) {
         throw new Error('Invalid Harley-MD session prefix.');
@@ -272,11 +272,22 @@ async function importSession() {
             typeof marker.revision === 'string' &&
             typeof marker.snapshotSha256 === 'string'
         ) {
+            if (BigInt(remoteRevision) < BigInt(marker.revision)) {
+                throw new Error(
+                    'Remote Harley-MD session revision is older than the last synchronized revision.'
+                );
+            }
+
             const localSnapshot = exportLocalSnapshot(sessionDir);
             const localHash = snapshotFingerprint(localSnapshot);
 
             if (localHash !== marker.snapshotSha256) {
-                // Only upload if the remote revision has not changed.
+                if (remoteRevision !== marker.revision) {
+                    throw new Error(
+                        'Permanent session revision conflict. Remote and local sessions both changed; startup stopped to protect authentication data.'
+                    );
+                }
+
                 const update = await remote.updateSession(
                     sessionId,
                     localSnapshot,
@@ -301,12 +312,6 @@ async function importSession() {
                 );
 
                 return;
-            }
-
-            if (BigInt(remoteRevision) < BigInt(marker.revision)) {
-                throw new Error(
-                    'Remote Harley-MD session revision is older than the last synchronized revision.'
-                );
             }
 
             if (remoteRevision === marker.revision) {
