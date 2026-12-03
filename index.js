@@ -366,11 +366,11 @@ async function startXeonBotInc() {
         const { connection, lastDisconnect, qr } = s
         
         if (qr) {
-            console.log(chalk.yellow('ðŸ“± QR Code generated. Please scan with WhatsApp.'))
+            console.log(chalk.yellow('📱 QR Code generated. Please scan with WhatsApp.'))
         }
         
         if (connection === 'connecting') {
-            console.log(chalk.yellow('ðŸ”„ Connecting to WhatsApp...'))
+            console.log(chalk.yellow('🔄 Connecting to WhatsApp...'))
         }
         
         if (connection == "open") {
@@ -405,14 +405,22 @@ async function startXeonBotInc() {
 
             await delay(1999)
             if (activeSocket !== XeonBotInc || !connected) return;
-            console.log(chalk.yellow(`\n\n                  ${chalk.bold.blue(`[ ${global.botname || 'Harley-MD'} ]`)}\n\n`))
-            console.log(chalk.cyan(`< ================================================== >`))
-            console.log(chalk.magenta(`\n${global.themeemoji || 'â€¢'} YT CHANNEL: Elvis`))
-            console.log(chalk.magenta(`${global.themeemoji || 'â€¢'} GITHUB: elvismaina2005`))
-            console.log(chalk.magenta(`${global.themeemoji || 'â€¢'} WA NUMBER: ${owner}`))
-            console.log(chalk.magenta(`${global.themeemoji || 'â€¢'} CREDIT: Harley-MD`))
-            console.log(chalk.green(`${global.themeemoji || 'â€¢'} ðŸ¤– Bot Connected Successfully! âœ…`))
-            console.log(chalk.blue(`Bot Version: ${settings.version}`))
+            console.log(chalk.cyan('\n╔══════════════════════════════════╗'))
+            console.log(chalk.cyan('║   ⚡ 𝐇𝐀𝐑𝐋𝐄𝐘-𝐌𝐃 𝐂𝐎𝐑𝐄'))
+            console.log(chalk.cyan('╠══════════════════════════════════╣'))
+            console.log(chalk.green('║ [✓] WHATSAPP SESSION'))
+            console.log(chalk.green('║ [✓] CONNECTION ESTABLISHED'))
+            console.log(chalk.green('║ [✓] BOT ENGINE INITIALIZED'))
+            console.log(chalk.green('║ [✓] SERVICES LOADED'))
+            console.log(chalk.cyan('╠══════════════════════════════════╣'))
+            console.log(chalk.magenta('║ 𝐎𝐖𝐍𝐄𝐑    :: Elvis'))
+            console.log(chalk.magenta('║ 𝐘𝐎𝐔𝐓𝐔𝐁𝐄  :: Elvis'))
+            console.log(chalk.magenta('║ 𝐆𝐈𝐓𝐇𝐔𝐁   :: elvismaina2005'))
+            console.log(chalk.magenta('║ 𝐖𝐇𝐀𝐓𝐒𝐀𝐏𝐏 :: ' + owner))
+            console.log(chalk.magenta('║ 𝐕𝐄𝐑𝐒𝐈𝐎𝐍  :: ' + settings.version))
+            console.log(chalk.cyan('╠══════════════════════════════════╣'))
+            console.log(chalk.yellow('║  🔥 POWERED BY HARLEY-MD'))
+            console.log(chalk.cyan('╚══════════════════════════════════╝\n'))
         }
         
         if (connection === 'close') {
