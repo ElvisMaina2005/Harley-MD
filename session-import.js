@@ -247,7 +247,7 @@ async function importSession() {
     const hash = fingerprint(sessionId);
     const marker = readJson(path.join(sessionDir, MARKER));
 
-    const permanent = /^(?:HARLEY-MD:)?HM-[A-Z0-9_-]{12}$/i.test(sessionId);
+    const permanent = /^(?:(?:HARLEY-MD:)?HM-[A-Z0-9_-]{12}|HM1_[A-F0-9]{32}_[A-F0-9]{64})$/i.test(sessionId);
 
     if (!permanent && !sessionId.startsWith(LEGACY_PREFIX)) {
         throw new Error('Invalid Harley-MD session prefix.');

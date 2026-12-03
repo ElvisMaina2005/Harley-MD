@@ -6,6 +6,7 @@
 'use strict';
 
 const { createCipheriv, createDecipheriv, randomBytes } = require('node:crypto');
+const axios = require('axios');
 
 let adminSdk;
 
@@ -328,7 +329,141 @@ async function decryptChunked(document, data) {
     });
 }
 
+function isModernReference(reference) {
+    return typeof reference === 'string' &&
+        /^HM1_[a-fA-F0-9]{32}_[a-fA-F0-9]{64}$/.test(reference.trim());
+}
+
+function privateConfigApiUrl(route) {
+    const configured = process.env.PRIVATE_CONFIG_API_URL?.trim();
+
+    if (!configured) {
+        throw new Error(
+            'PRIVATE_CONFIG_API_URL is required for modern Harley-MD sessions.'
+        );
+    }
+
+    let base;
+
+    try {
+        base = new URL(configured);
+    } catch {
+        throw new Error('PRIVATE_CONFIG_API_URL is invalid.');
+    }
+
+    if (
+        base.protocol !== 'https:' &&
+        !['localhost', '127.0.0.1'].includes(base.hostname)
+    ) {
+        throw new Error('Private Config API must use HTTPS.');
+    }
+
+    if (base.username || base.password) {
+        throw new Error('Private Config API URL must not contain credentials.');
+    }
+
+    return new URL(route, base.toString().replace(/\/+$/, '') + '/').toString();
+}
+
+async function retrieveModernSession(reference) {
+    try {
+        const response = await axios.post(
+            privateConfigApiUrl('/api/sessions/retrieve'),
+            {},
+            {
+                headers: {
+                    Authorization: `Bearer ${reference.trim()}`,
+                    'Content-Type': 'application/json'
+                },
+                timeout: 120000,
+                maxContentLength: 64 * 1024 * 1024,
+                maxBodyLength: 1024 * 1024,
+                maxRedirects: 0
+            }
+        );
+
+        if (
+            response.data?.ok !== true ||
+            typeof response.data.session !== 'string' ||
+            !validRevision(String(response.data.revision))
+        ) {
+            throw new Error('Private Config API returned an invalid session response.');
+        }
+
+        fullSession(response.data.session);
+
+        return {
+            session: response.data.session,
+            revision: String(response.data.revision)
+        };
+    } catch (error) {
+        if (error.message === 'Private Config API returned an invalid session response.') {
+            throw error;
+        }
+
+        throw new Error(
+            `Private Config API session retrieval failed: ${
+                error.response?.status
+                    ? `HTTP ${error.response.status}`
+                    : error.code || 'connection error'
+            }`
+        );
+    }
+}
+
+async function updateModernSession(reference, snapshot, expectedRevision) {
+    fullSession(snapshot);
+
+    try {
+        const response = await axios.put(
+            privateConfigApiUrl('/api/sessions/update'),
+            {
+                snapshot,
+                expectedRevision: String(expectedRevision)
+            },
+            {
+                headers: {
+                    Authorization: `Bearer ${reference.trim()}`,
+                    'Content-Type': 'application/json'
+                },
+                timeout: 360000,
+                maxContentLength: 64 * 1024 * 1024,
+                maxBodyLength: 64 * 1024 * 1024,
+                maxRedirects: 0
+            }
+        );
+
+        if (
+            response.data?.ok !== true ||
+            response.data?.updated !== true ||
+            !validRevision(String(response.data.revision))
+        ) {
+            throw new Error('Private Config API returned an invalid update response.');
+        }
+
+        return {
+            updated: true,
+            revision: String(response.data.revision)
+        };
+    } catch (error) {
+        if (error.response?.status === 409) {
+            return { updated: false };
+        }
+
+        throw new Error(
+            `Private Config API session update failed: ${
+                error.response?.status
+                    ? `HTTP ${error.response.status}`
+                    : error.code || 'connection error'
+            }`
+        );
+    }
+}
 async function retrieveSession(reference) {
+    if (isModernReference(reference)) {
+        return retrieveModernSession(reference);
+    }
+
     const id = normalizeReference(reference);
 
     if (!id) {
@@ -364,6 +499,10 @@ async function retrieveSession(reference) {
 }
 
 async function updateSession(reference, snapshot, expectedRevision) {
+    if (isModernReference(reference)) {
+        return updateModernSession(reference, snapshot, expectedRevision);
+    }
+
     const admin = firebaseAdmin();
     const id = normalizeReference(reference);
 
