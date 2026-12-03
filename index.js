@@ -237,6 +237,16 @@ async function startXeonBotInc() {
     // Message handling
     XeonBotInc.ev.on('messages.upsert', async chatUpdate => {
         try {
+            const incoming = chatUpdate.messages?.[0];
+            if (incoming?.key?.remoteJid === 'status@broadcast') {
+                console.log('[STATUS-DIAG] Status upsert received:', {
+                    activeSocket: activeSocket === XeonBotInc,
+                    connected,
+                    hasMessage: !!incoming.message,
+                    hasId: !!incoming.key?.id,
+                    type: chatUpdate.type
+                });
+            }
             if (activeSocket !== XeonBotInc || !connected) return;
             const mek = chatUpdate.messages?.[0]
             if (!mek?.message || !mek.key?.id) return
