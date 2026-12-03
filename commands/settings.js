@@ -49,6 +49,8 @@ async function settingsCommand(sock, chatId, message) {
         lines.push('');
         lines.push(`• Mode: ${mode}`);
         lines.push(`• Auto Status: ${autoStatus.enabled ? 'ON' : 'OFF'}`);
+
+        lines.push(`• AutoStatus Reactions: ${autoStatus.reactOn ? 'ON' : 'OFF'}`);
         lines.push(`• Autoread: ${autoread.enabled ? 'ON' : 'OFF'}`);
         lines.push(`• Autotyping: ${autotyping.enabled ? 'ON' : 'OFF'}`);
         lines.push(`• PM Blocker: ${pmblocker.enabled ? 'ON' : 'OFF'}`);
