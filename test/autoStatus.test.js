@@ -63,7 +63,6 @@ test('reaction-only mode reacts to captionless image statuses', async () => {
     assert.equal(sent[0][1].reactionMessage.text, '💚');
     assert.equal(sent[0][1].reactionMessage.key.id, 'REACTION-ONLY');
     assert.deepEqual(sent[0][2].statusJidList, [
-        'status@broadcast',
         '254700000001@s.whatsapp.net'
     ]);
 });
@@ -123,6 +122,82 @@ test('concurrent duplicate events are processed only once', async () => {
 
     assert.equal(reads, 1);
     assert.equal(reactions, 1);
+});
+
+
+test('reaction is skipped when the status author JID is missing', async () => {
+    setConfig({ enabled: false, reactOn: true, emojis: ['❤️'] });
+
+    let reactions = 0;
+    const status = makeStatus('MISSING-AUTHOR');
+    delete status.key.participant;
+
+    await handleStatusUpdate({
+        relayMessage: async () => { reactions++; }
+    }, status);
+
+    assert.equal(reactions, 0);
+});
+
+test('failed viewing can be retried without repeating a successful reaction', async () => {
+    setConfig({ enabled: true, reactOn: true, emojis: ['🔥'] });
+
+    let reads = 0;
+    let reactions = 0;
+
+    const sock = {
+        readMessages: async () => {
+            reads++;
+            if (reads === 1) throw new Error('temporary read failure');
+        },
+        relayMessage: async () => { reactions++; }
+    };
+
+    const status = makeStatus('RETRY-VIEW');
+
+    await handleStatusUpdate(sock, status);
+    await handleStatusUpdate(sock, status);
+
+    assert.equal(reads, 2);
+    assert.equal(reactions, 1);
+});
+
+test('failed reaction can be retried without repeating successful viewing', async () => {
+    setConfig({ enabled: true, reactOn: true, emojis: ['❤️'] });
+
+    let reads = 0;
+    let reactions = 0;
+
+    const sock = {
+        readMessages: async () => { reads++; },
+        relayMessage: async () => {
+            reactions++;
+            if (reactions === 1) throw new Error('temporary reaction failure');
+        }
+    };
+
+    const status = makeStatus('RETRY-REACTION');
+
+    await handleStatusUpdate(sock, status);
+    await handleStatusUpdate(sock, status);
+
+    assert.equal(reads, 1);
+    assert.equal(reactions, 2);
+});
+
+test('LID-format status authors are accepted as reaction recipients', async () => {
+    setConfig({ enabled: false, reactOn: true, emojis: ['❤️'] });
+
+    const status = makeStatus('LID-AUTHOR');
+    status.key.participant = '123456789@lid';
+
+    let sent;
+
+    await handleStatusUpdate({
+        relayMessage: async (...args) => { sent = args; }
+    }, status);
+
+    assert.deepEqual(sent[2].statusJidList, ['123456789@lid']);
 });
 
 test.after(() => {

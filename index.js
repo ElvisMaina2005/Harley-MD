@@ -67,7 +67,7 @@ const storeWriteTimer = setInterval(() => store.writeToFile(), settings.storeWri
 const garbageCollectionTimer = setInterval(() => {
     if (global.gc) {
         global.gc()
-        console.log('ðŸ§¹ Garbage collection completed')
+        console.log('Garbage collection completed')
     }
 }, 60_000) // every 1 minute
 
@@ -84,7 +84,7 @@ let phoneNumber = process.env.BOT_OWNER_NUMBER || '';
 let owner = JSON.parse(fs.readFileSync('./data/owner.json'))
 
 global.botname = "Harley-MD"
-global.themeemoji = "â€¢"
+global.themeemoji = "•"
 const importedMode = Boolean(process.env.SESSION_ID?.trim());
 const pairingCode = !importedMode && process.argv.includes('--pairing-code');
 const useMobile = process.argv.includes("--mobile")
@@ -237,7 +237,20 @@ async function startXeonBotInc() {
     // Message handling
     XeonBotInc.ev.on('messages.upsert', async chatUpdate => {
         try {
-            if (activeSocket !== XeonBotInc || !connected) return;
+                        const diagnosticStatusMessages = Array.isArray(chatUpdate?.messages)
+                ? chatUpdate.messages.filter(message =>
+                    message?.key?.remoteJid === 'status@broadcast'
+                )
+                : [];
+
+            if (diagnosticStatusMessages.length) {
+                console.log('[AutoStatus Diagnostic] Baileys emitted status event', {
+                    eventType: chatUpdate?.type || 'unknown',
+                    statusCount: diagnosticStatusMessages.length,
+                    connected,
+                    activeSocketMatches: activeSocket === XeonBotInc
+                });
+            }if (activeSocket !== XeonBotInc || !connected) return;
 
             const statusMessages = (chatUpdate.messages || []).filter(message =>
                 message?.key?.remoteJid === 'status@broadcast' &&
@@ -263,7 +276,7 @@ async function startXeonBotInc() {
 
             const mode = botMode.read();
             if (!botMode.allowsChat(mode,mek.key.remoteJid) && !(mode === 'groups' && mek.key.fromMe && botMode.self(XeonBotInc,mek.key.remoteJid))) return;
-            // Antibot must run before BAE5 drop â€” those IDs are exactly other Baileys bots
+            // Antibot must run before BAE5 drop -- those IDs are exactly other Baileys bots
             if (mek.key?.remoteJid?.endsWith('@g.us') && !mek.key.fromMe) {
                 try {
                     await handleAntibotDetection(XeonBotInc, mek)
@@ -285,7 +298,7 @@ async function startXeonBotInc() {
                 // Only try to send error message if we have a valid chatId
                 if (mek.key && mek.key.remoteJid) {
                     await XeonBotInc.sendMessage(mek.key.remoteJid, {
-                        text: 'âŒ An error occurred while processing your message.',
+                        text: '[ERROR] An error occurred while processing your message.',
                         contextInfo: {
                             forwardingScore: 1,
                             isForwarded: true,
@@ -349,7 +362,7 @@ async function startXeonBotInc() {
         if (!!global.phoneNumber) {
             phoneNumber = global.phoneNumber
         } else {
-            phoneNumber = await question(chalk.bgBlack(chalk.greenBright(`Please type your WhatsApp number ðŸ˜\nFormat: 254702526084 (without + or spaces) : `)))
+            phoneNumber = await question(chalk.bgBlack(chalk.greenBright(`Please type your WhatsApp number\nFormat: 254702526084 (without + or spaces) : `)))
         }
 
         // Clean the phone number - remove any non-digit characters
@@ -399,12 +412,12 @@ async function startXeonBotInc() {
             automation.start(XeonBotInc);
             clearTimeout(pairingTimer);
             console.log(chalk.magenta(` `))
-            console.log(chalk.yellow(`ðŸŒ¿Connected to => ` + JSON.stringify(XeonBotInc.user, null, 2)))
+            console.log(chalk.yellow('Connected to => ' + JSON.stringify(XeonBotInc.user, null, 2)))
 
             try {
                 const botNumber = XeonBotInc.user.id.split(':')[0] + '@s.whatsapp.net';
                 await XeonBotInc.sendMessage(botNumber, {
-                    text: `ðŸ¤– Bot Connected Successfully!\n\nâ° Time: ${new Date().toLocaleString()}\nâœ… Status: Online and Ready!\n\nâœ…Make sure to join below channel`,
+                    text: `[HARLEY-MD] Bot Connected Successfully!\n\nTime: ${new Date().toLocaleString()}\nStatus: Online and Ready!\n\nMake sure to join below channel`,
                     contextInfo: {
                         forwardingScore: 1,
                         isForwarded: true,
@@ -507,7 +520,7 @@ async function startXeonBotInc() {
                     if (!antiCallNotified.has(callerJid)) {
                         antiCallNotified.add(callerJid);
                         setTimeout(() => antiCallNotified.delete(callerJid), 60000);
-                        await XeonBotInc.sendMessage(callerJid, { text: 'ðŸ“µ Anticall is enabled. Your call was rejected and you will be blocked.' });
+                        await XeonBotInc.sendMessage(callerJid, { text: '[ANTICALL] Anticall is enabled. Your call was rejected and you will be blocked.' });
                     }
                 } catch {}
                 // Then: block after a short delay to ensure rejection and message are processed

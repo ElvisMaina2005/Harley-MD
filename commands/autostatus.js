@@ -18,6 +18,7 @@ const channelInfo = {
 const configPath = process.env.HARLEY_AUTOSTATUS_CONFIG_PATH || path.join(__dirname, '../data/autoStatus.json');
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 const processedStatuses = new Set();
+const statusProgress = new Map();
 const processingStatuses = new Set();
 
 function loadConfig() {
@@ -328,23 +329,48 @@ function chooseCaptionStatusEmoji(caption, allowedEmojis) {
     return captionEmojis.find(emoji => allowedEmojis.includes(emoji)) || null;
 }
 
+function isValidStatusAuthorJid(value) {
+    return typeof value === 'string' &&
+        /^[^@\s]+@(s\.whatsapp\.net|lid)$/u.test(value);
+}
+
+function statusLogId(id) {
+    return typeof id === 'string' ? id.slice(0, 8) : 'unknown';
+}
+
+function statusAuthorType(participant) {
+    if (typeof participant !== 'string') return 'unknown';
+    if (participant.endsWith('@lid')) return 'LID';
+    if (participant.endsWith('@s.whatsapp.net')) return 'PN';
+    return 'unknown';
+}
+
 async function reactToStatus(sock, statusMessage, config) {
     const statusKey = statusMessage?.key ||
         (statusMessage?.remoteJid === 'status@broadcast' ? statusMessage : null);
 
-    if (!config.reactOn) return;
+    if (!config.reactOn) return true;
 
     if (!Array.isArray(config.emojis) || !config.emojis.length) {
-        console.log('[AutoStatus] No reaction emojis are configured.');
-        return;
+        console.log('[AutoStatus] Reaction skipped: no emojis are configured.');
+        return true;
     }
 
     if (!statusKey?.id || statusKey.remoteJid !== 'status@broadcast') {
-        console.log('[AutoStatus] Skipped: invalid status message key.');
-        return;
+        console.warn('[AutoStatus] Reaction skipped: invalid status message key.');
+        return false;
     }
 
-    const participant = statusKey.participant || statusKey.remoteJid;
+    const participant = statusKey.participant;
+
+    if (!isValidStatusAuthorJid(participant)) {
+        console.warn(
+            '[AutoStatus] Reaction skipped: missing or invalid status author JID.',
+            statusKey.id
+        );
+        return false;
+    }
+
     const caption = getStatusCaption(statusMessage);
     let emoji = null;
 
@@ -363,7 +389,10 @@ async function reactToStatus(sock, statusMessage, config) {
         emoji = config.emojis[Math.floor(Math.random() * config.emojis.length)];
     }
 
-    if (!emoji || !config.emojis.includes(emoji)) return;
+    if (!emoji || !config.emojis.includes(emoji)) {
+        console.warn('[AutoStatus] Reaction skipped: no valid emoji could be selected.');
+        return false;
+    }
 
     await sock.relayMessage(
         'status@broadcast',
@@ -380,11 +409,12 @@ async function reactToStatus(sock, statusMessage, config) {
         },
         {
             messageId: statusKey.id,
-            statusJidList: [statusKey.remoteJid, participant]
+            statusJidList: [participant]
         }
     );
 
-    console.log('[AutoStatus] Status reaction sent successfully.');
+    console.log('[AutoLikeStatus] LIKE SUBMITTED', 'id=' + statusLogId(statusKey.id), 'emoji=' + emoji);
+    return true;
 }
 
 async function processStatusMessage(sock, statusMessage, config) {
@@ -393,48 +423,79 @@ async function processStatusMessage(sock, statusMessage, config) {
 
     if (!key?.id || key.remoteJid !== 'status@broadcast') return;
 
-    const participant = key.participant || key.remoteJid;
+    const participant = key.participant || 'unknown-author';
     const uniqueId = `${key.id}:${participant}`;
 
     if (processedStatuses.has(uniqueId) || processingStatuses.has(uniqueId)) return;
 
     processingStatuses.add(uniqueId);
 
+    const progress = statusProgress.get(uniqueId) || {
+        viewDone: !config.enabled,
+        reactionDone: !config.reactOn
+    };
+
     try {
-        if (config.enabled) {
+        if (config.enabled && !progress.viewDone) {
             try {
                 await sock.readMessages([key]);
+                progress.viewDone = true;
+                console.log('[AutoViewStatus] VIEW OK', 'id=' + statusLogId(key.id));
             } catch (error) {
                 if (error.message?.includes('rate-overlimit')) {
                     await new Promise(resolve => setTimeout(resolve, 2000));
+
                     try {
                         await sock.readMessages([key]);
+                        progress.viewDone = true;
+                        console.log('[AutoViewStatus] VIEW OK (RETRY)', 'id=' + statusLogId(key.id));
                     } catch (retryError) {
-                        console.error('[AutoStatus] Status view retry failed:', retryError.message);
+                        console.error('[AutoViewStatus] VIEW FAILED (RETRY)', 'id=' + statusLogId(key.id), retryError.message);
                     }
                 } else {
-                    console.error('[AutoStatus] Status view failed:', error.message);
+                    console.error('[AutoViewStatus] VIEW FAILED', 'id=' + statusLogId(key.id), error.message);
                 }
             }
         }
 
-        if (config.reactOn) {
+        if (config.reactOn && !progress.reactionDone) {
             try {
-                await reactToStatus(sock, statusMessage, config);
+                progress.reactionDone = await reactToStatus(sock, statusMessage, config);
             } catch (error) {
-                console.error('[AutoStatus] Reaction failed:', error.message);
+                console.error('[AutoLikeStatus] LIKE FAILED', 'id=' + statusLogId(key.id), error.message);
             }
         }
 
-        processedStatuses.add(uniqueId);
-        if (processedStatuses.size > 500) {
-            processedStatuses.delete(processedStatuses.values().next().value);
+        console.log('[AutoStatus] SUMMARY',
+            'id=' + statusLogId(key.id),
+            'view=' + (config.enabled ? (progress.viewDone ? 'OK' : 'PENDING') : 'DISABLED'),
+            'like=' + (config.reactOn ? (progress.reactionDone ? 'SUBMITTED' : 'PENDING') : 'DISABLED')
+        );
+
+        if (progress.viewDone && progress.reactionDone) {
+            processedStatuses.add(uniqueId);
+            statusProgress.delete(uniqueId);
+
+            if (processedStatuses.size > 500) {
+                processedStatuses.delete(processedStatuses.values().next().value);
+            }
+        } else {
+            statusProgress.set(uniqueId, progress);
+
+            if (statusProgress.size > 500) {
+                statusProgress.delete(statusProgress.keys().next().value);
+            }
+
+            console.warn(
+                '[AutoStatus] Status remains eligible for retry:',
+                key.id,
+                JSON.stringify(progress)
+            );
         }
     } finally {
         processingStatuses.delete(uniqueId);
     }
 }
-
 async function handleStatusUpdate(sock, status) {
     try {
         const config = loadConfig();
@@ -457,6 +518,11 @@ async function handleStatusUpdate(sock, status) {
             if (message?.key?.remoteJid !== 'status@broadcast') continue;
 
             await new Promise(resolve => setTimeout(resolve, 1000));
+            console.log('[AutoStatus] RECEIVED',
+                'id=' + statusLogId(message?.key?.id),
+                'authorType=' + statusAuthorType(message?.key?.participant)
+            );
+
             await processStatusMessage(sock, message, config);
         }
     } catch (error) {
