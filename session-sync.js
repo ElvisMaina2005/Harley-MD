@@ -257,7 +257,7 @@ function createSessionSync({
 
         activeRun = (async () => {
             try {
-                while (dirty && !stopped) {
+                if (dirty && !stopped) {
                     dirty = false;
                     await synchronize();
                 }

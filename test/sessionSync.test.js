@@ -368,3 +368,299 @@ test('HM1 reference initializes synchronization and advances the revision', asyn
         snapshotFingerprint(uploadedSnapshot)
     );
 });
+
+test('flush waits for pending Signal key writes before uploading', async t => {
+    const f = await fixture(t);
+
+    let releaseWrite;
+    let uploadCount = 0;
+
+    const pendingWrite = new Promise(resolve => {
+        releaseWrite = () => {
+            fs.writeFileSync(
+                path.join(f.directory, 'session-test.json'),
+                JSON.stringify({ marker: 'written' })
+            );
+            resolve();
+        };
+    });
+
+    const remoteClient = {
+        async updateSession(reference, snapshot, expectedRevision) {
+            uploadCount++;
+
+            return {
+                updated: true,
+                revision: String(Number(expectedRevision) + 1)
+            };
+        }
+    };
+
+    const state = {
+        creds: credentials(),
+        keys: {
+            set: async () => pendingWrite
+        }
+    };
+
+    const sync = createSessionSync({
+        state,
+        sessionId,
+        directory: f.directory,
+        debounceMs: 60000,
+        saveCreds: async () => {},
+        remoteClient,
+        onError: error => f.errors.push(error)
+    });
+
+    t.after(() => sync.stop());
+
+    const keyWrite = state.keys.set({
+        'session-test': {
+            'pending-key': { value: 'test' }
+        }
+    });
+
+    const flush = sync.flush();
+
+    await new Promise(resolve => setTimeout(resolve, 100));
+
+    assert.equal(
+        uploadCount,
+        0,
+        'Remote upload must wait for the pending local key write'
+    );
+
+    releaseWrite();
+
+    await keyWrite;
+    await flush;
+
+    assert.equal(uploadCount, 1);
+    assert.equal(sync.getStatus().pendingWrites, 0);
+    assert.equal(sync.getStatus().revision, '2');
+});
+
+test('flush synchronizes writes that arrive during an active remote upload', async t => {
+    const f = await fixture(t);
+
+    let signalFirstUploadStarted;
+    let releaseFirstUpload;
+
+    const firstUploadStarted = new Promise(resolve => {
+        signalFirstUploadStarted = resolve;
+    });
+
+    const firstUploadGate = new Promise(resolve => {
+        releaseFirstUpload = resolve;
+    });
+
+    const uploadedSnapshots = [];
+
+    const remoteClient = {
+        async updateSession(reference, snapshot, expectedRevision) {
+            uploadedSnapshots.push(
+                JSON.parse(Buffer.from(snapshot, 'base64').toString('utf8'))
+            );
+
+            if (uploadedSnapshots.length === 1) {
+                signalFirstUploadStarted();
+                await firstUploadGate;
+            }
+
+            return {
+                updated: true,
+                revision: String(Number(expectedRevision) + 1)
+            };
+        }
+    };
+
+    const state = {
+        creds: credentials(),
+        keys: {
+            set: async data => {
+                fs.writeFileSync(
+                    path.join(f.directory, 'session-key-update.json'),
+                    JSON.stringify(data)
+                );
+            }
+        }
+    };
+
+    const sync = createSessionSync({
+        state,
+        sessionId,
+        directory: f.directory,
+        debounceMs: 60000,
+        saveCreds: async () => {
+            writeCredentials(
+                f.directory,
+                credentials('567:8@s.whatsapp.net')
+            );
+        },
+        remoteClient,
+        onError: error => f.errors.push(error)
+    });
+
+    t.after(() => sync.stop());
+
+    await sync.saveCreds();
+
+    const flush = sync.flush();
+
+    try {
+        await Promise.race([
+            firstUploadStarted,
+            new Promise((_, reject) =>
+                setTimeout(
+                    () => reject(new Error('First upload did not start')),
+                    2000
+                )
+            )
+        ]);
+
+        const keyWrite = state.keys.set({
+            'session-test': {
+                'second-key': { value: 'written-during-upload' }
+            }
+        });
+
+        await keyWrite;
+
+        releaseFirstUpload();
+
+        await flush;
+    } finally {
+        releaseFirstUpload();
+    }
+
+    assert.equal(uploadedSnapshots.length, 2);
+    assert.equal(
+        Object.hasOwn(uploadedSnapshots[0].files, 'session-key-update.json'),
+        false,
+        'First snapshot should not contain the later key write'
+    );
+    assert.equal(
+        Object.hasOwn(uploadedSnapshots[1].files, 'session-key-update.json'),
+        true,
+        'Second snapshot should contain the later key write'
+    );
+    assert.equal(sync.getStatus().pendingWrites, 0);
+    assert.equal(sync.getStatus().revision, '3');
+});
+
+test('automatic sync debounces writes arriving during an active upload', async t => {
+    const f = await fixture(t);
+
+    let signalFirstUploadStarted;
+    let releaseFirstUpload;
+    let signalSecondUploadStarted;
+
+    const firstUploadStarted = new Promise(resolve => {
+        signalFirstUploadStarted = resolve;
+    });
+
+    const firstUploadGate = new Promise(resolve => {
+        releaseFirstUpload = resolve;
+    });
+
+    const secondUploadStarted = new Promise(resolve => {
+        signalSecondUploadStarted = resolve;
+    });
+
+    let uploadCount = 0;
+
+    const remoteClient = {
+        async updateSession(reference, snapshot, expectedRevision) {
+            uploadCount++;
+
+            if (uploadCount === 1) {
+                signalFirstUploadStarted();
+                await firstUploadGate;
+            }
+
+            if (uploadCount === 2) {
+                signalSecondUploadStarted();
+            }
+
+            return {
+                updated: true,
+                revision: String(Number(expectedRevision) + 1)
+            };
+        }
+    };
+
+    const state = {
+        creds: credentials(),
+        keys: {
+            set: async data => {
+                fs.writeFileSync(
+                    path.join(f.directory, 'session-key-update.json'),
+                    JSON.stringify(data)
+                );
+            }
+        }
+    };
+
+    const sync = createSessionSync({
+        state,
+        sessionId,
+        directory: f.directory,
+        debounceMs: 250,
+        saveCreds: async () => {
+            writeCredentials(
+                f.directory,
+                credentials('567:8@s.whatsapp.net')
+            );
+        },
+        remoteClient,
+        onError: error => f.errors.push(error)
+    });
+
+    t.after(() => sync.stop());
+
+    try {
+        await sync.saveCreds();
+        await Promise.race([
+            firstUploadStarted,
+            new Promise((_, reject) =>
+                setTimeout(
+                    () => reject(new Error('First upload did not start')),
+                    2000
+                )
+            )
+        ]);
+
+        await state.keys.set({
+            'session-test': {
+                'second-key': { value: 'written-during-upload' }
+            }
+        });
+
+        releaseFirstUpload();
+
+        await new Promise(resolve => setTimeout(resolve, 40));
+
+        assert.equal(
+            uploadCount,
+            1,
+            'A second automatic upload must respect the debounce period'
+        );
+
+        await Promise.race([
+            secondUploadStarted,
+            new Promise((_, reject) =>
+                setTimeout(
+                    () => reject(new Error('Second upload did not start')),
+                    2000
+                )
+            )
+        ]);
+
+        assert.equal(uploadCount, 2);
+        assert.equal(sync.getStatus().revision, '3');
+        assert.equal(f.errors.length, 0);
+    } finally {
+        releaseFirstUpload();
+    }
+});
