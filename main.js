@@ -1,5 +1,6 @@
 const ownerGroups = require('./lib/ownerGroups');
 const botMode = require('./lib/botMode');
+const { createHarleyReplySocket } = require('./lib/harleyReply');
 // 🧹 Fix for ENOSPC / temp overflow in hosted panels 
 const fs = require('fs');
 const path = require('path');
@@ -725,7 +726,12 @@ async function handleMessages(sock, messageUpdate, printLog) {
                 await demoteCommand(sock, chatId, mentionedJidListDemote, message);
                 break;
             case userMessage === '.ping':
-                await pingCommand(sock, chatId, message);
+                const replyScope = createHarleyReplySocket(sock);
+                try {
+                    await pingCommand(replyScope.socket, chatId, message);
+                } finally {
+                    replyScope.close();
+                }
                 break;
             case userMessage === '.alive':
                 await aliveCommand(sock, chatId, message);
