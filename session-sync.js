@@ -3,7 +3,7 @@ const path = require('path');
 const { createHash } = require('crypto');
 
 const MARKER = 'harley-session-fingerprint.json';
-const PERMANENT_REFERENCE = /^(?:HARLEY-MD:)?HM-[A-Z0-9_-]{12}$/i;
+const PERMANENT_REFERENCE = /^(?:(?:HARLEY-MD:)?HM-[A-Z0-9_-]{12}|HM1_[A-F0-9]{32}_[A-F0-9]{64})$/i;
 
 const {
     writeMarker,

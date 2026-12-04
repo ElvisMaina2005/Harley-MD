@@ -285,3 +285,86 @@ test('genuine revision conflict stops without changing the marker', async t => {
     assert.equal(sync.getStatus().stopped, true);
     assert.equal(f.errors.length, 1);
 });
+
+test('HM1 reference initializes synchronization and advances the revision', async t => {
+    const hm1SessionId =
+        'HM1_' + 'A'.repeat(32) + '_' + 'B'.repeat(64);
+
+    const hm1Hash = createHash('sha256')
+        .update(hm1SessionId)
+        .digest('hex');
+
+    const directory = fs.mkdtempSync(
+        path.join(os.tmpdir(), 'harley-hm1-sync-test-')
+    );
+
+    t.after(() => {
+        fs.rmSync(directory, {
+            recursive: true,
+            force: true
+        });
+    });
+
+    writeCredentials(directory, credentials());
+
+    const initialSnapshot = exportLocalSnapshot(directory);
+    const initialFingerprint = snapshotFingerprint(initialSnapshot);
+
+    writeMarker(
+        directory,
+        hm1Hash,
+        '1',
+        initialFingerprint
+    );
+
+    const state = {
+        creds: credentials(),
+        keys: {
+            set: async () => {}
+        }
+    };
+
+    let uploadedSnapshot;
+
+    const remoteClient = {
+        async updateSession(reference, snapshot, expectedRevision) {
+            assert.equal(reference, hm1SessionId);
+            assert.equal(expectedRevision, '1');
+
+            uploadedSnapshot = snapshot;
+
+            return {
+                updated: true,
+                revision: '2'
+            };
+        }
+    };
+
+    const sync = createSessionSync({
+        state,
+        sessionId: hm1SessionId,
+        directory,
+        debounceMs: 60000,
+        saveCreds: async () => {
+            writeCredentials(
+                directory,
+                credentials('567:8@s.whatsapp.net')
+            );
+        },
+        remoteClient
+    });
+
+    assert.ok(sync, 'HM1 reference should initialize synchronization');
+
+    t.after(() => sync.stop());
+
+    await sync.saveCreds();
+    await sync.flush();
+
+    assert.ok(uploadedSnapshot, 'HM1 session should be uploaded');
+    assert.equal(readMarker(directory).revision, '2');
+    assert.equal(
+        readMarker(directory).snapshotSha256,
+        snapshotFingerprint(uploadedSnapshot)
+    );
+});
