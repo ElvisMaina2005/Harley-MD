@@ -246,9 +246,6 @@ function createSessionSync({
                 lastError = null;
                 lastSyncAt = Date.now();
 
-                console.log(
-                    '[SESSION SYNC] Previously accepted update confirmed remotely.'
-                );
 
                 return;
             }
@@ -275,9 +272,6 @@ function createSessionSync({
         lastError = null;
         lastSyncAt = Date.now();
 
-        console.log(
-            '[SESSION SYNC] Harley-MD authentication synchronized.'
-        );
     }
 
     function pump() {

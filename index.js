@@ -189,6 +189,7 @@ async function startXeonBotInc() {
             sessionId: process.env.SESSION_ID
         });
         activeSessionSync = sessionSync;
+        console.log('[SESSION SYNC] Automatic session backup initialized.');
 
         if (shuttingDown) {
             await sessionSync.flush();
