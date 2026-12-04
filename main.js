@@ -1319,8 +1319,9 @@ module.exports = {
     handleMessages,
     handleGroupParticipantUpdate,
     handleStatus: async (sock, status) => {
-        if (['groups','dms'].includes(botMode.read())) return;
+
         await handleStatusUpdate(sock, status);
+        if (['groups','dms'].includes(botMode.read())) return;
         try {
             // Only full status messages (messages.upsert) — never reactions / empty updates
             const msg = status.messages?.[0];
