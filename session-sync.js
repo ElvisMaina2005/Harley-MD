@@ -24,7 +24,8 @@ function createSessionSync({
     saveCreds,
     sessionId,
     directory = path.resolve(__dirname, 'session'),
-    debounceMs = 1500,
+    debounceMs = 5000,
+    minIntervalMs = 60000,
     onError,
     remoteClient = remote
 }) {
@@ -85,6 +86,7 @@ function createSessionSync({
     let activeRun = Promise.resolve();
     let retryAttempt = 0;
     let lastError = null;
+    let lastSyncAt = 0;
 
     function report(error) {
         lastError = error;
@@ -112,10 +114,37 @@ function createSessionSync({
 
         if (timer) clearTimeout(timer);
 
-        timer = setTimeout(() => {
+        const runAt = () => {
             timer = null;
+
+            if (stopped) return;
+
+            const intervalRemaining = lastSyncAt
+                ? Math.max(
+                    0,
+                    lastSyncAt + minIntervalMs - Date.now()
+                )
+                : 0;
+
+            if (intervalRemaining > 0) {
+                schedule(intervalRemaining);
+                return;
+            }
+
             void pump();
-        }, delay);
+        };
+
+        const intervalRemaining = lastSyncAt
+            ? Math.max(
+                0,
+                lastSyncAt + minIntervalMs - Date.now()
+            )
+            : 0;
+
+        timer = setTimeout(
+            runAt,
+            Math.max(delay, intervalRemaining)
+        );
 
         if (typeof timer.unref === 'function') {
             timer.unref();
@@ -215,6 +244,7 @@ function createSessionSync({
                 snapshotHash = local.fingerprint;
                 retryAttempt = 0;
                 lastError = null;
+                lastSyncAt = Date.now();
 
                 console.log(
                     '[SESSION SYNC] Previously accepted update confirmed remotely.'
@@ -243,6 +273,7 @@ function createSessionSync({
         snapshotHash = local.fingerprint;
         retryAttempt = 0;
         lastError = null;
+        lastSyncAt = Date.now();
 
         console.log(
             '[SESSION SYNC] Harley-MD authentication synchronized.'

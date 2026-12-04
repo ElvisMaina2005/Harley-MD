@@ -607,6 +607,7 @@ test('automatic sync debounces writes arriving during an active upload', async t
         sessionId,
         directory: f.directory,
         debounceMs: 250,
+        minIntervalMs: 0,
         saveCreds: async () => {
             writeCredentials(
                 f.directory,
@@ -663,4 +664,120 @@ test('automatic sync debounces writes arriving during an active upload', async t
     } finally {
         releaseFirstUpload();
     }
+});
+
+
+test('automatic sync enforces the minimum upload interval', async t => {
+    const directory = fs.mkdtempSync(
+        path.join(os.tmpdir(), 'harley-sync-interval-test-')
+    );
+
+    t.after(() => {
+        fs.rmSync(directory, {
+            recursive: true,
+            force: true
+        });
+    });
+
+    writeCredentials(directory, credentials());
+
+    const initialSnapshot = exportLocalSnapshot(directory);
+
+    writeMarker(
+        directory,
+        referenceHash,
+        '1',
+        snapshotFingerprint(initialSnapshot)
+    );
+
+    let uploadCount = 0;
+    let signalSecondUpload;
+
+    const secondUploadStarted = new Promise(resolve => {
+        signalSecondUpload = resolve;
+    });
+
+    const remoteClient = {
+        async updateSession(reference, snapshot, expectedRevision) {
+            uploadCount++;
+
+            if (uploadCount === 2) {
+                signalSecondUpload();
+            }
+
+            return {
+                updated: true,
+                revision: String(Number(expectedRevision) + 1)
+            };
+        }
+    };
+
+    const state = {
+        creds: credentials(),
+        keys: {
+            set: async data => {
+                fs.writeFileSync(
+                    path.join(directory, 'session-key-update.json'),
+                    JSON.stringify(data)
+                );
+            }
+        }
+    };
+
+    const sync = createSessionSync({
+        state,
+        sessionId,
+        directory,
+        debounceMs: 10,
+        minIntervalMs: 300,
+        saveCreds: async () => {
+            writeCredentials(
+                directory,
+                credentials('567:8@s.whatsapp.net')
+            );
+        },
+        remoteClient,
+        onError: error => {
+            throw error;
+        }
+    });
+
+    t.after(() => sync.stop());
+
+    await sync.saveCreds();
+
+    const firstUploadDeadline = Date.now() + 2000;
+
+    while (uploadCount < 1 && Date.now() < firstUploadDeadline) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+    }
+
+    assert.equal(uploadCount, 1, 'The first upload should happen promptly');
+
+    await state.keys.set({
+        'session-test': {
+            'interval-test-key': { value: 'second-snapshot' }
+        }
+    });
+
+    await new Promise(resolve => setTimeout(resolve, 80));
+
+    assert.equal(
+        uploadCount,
+        1,
+        'A second automatic upload must wait for the minimum interval'
+    );
+
+    await Promise.race([
+        secondUploadStarted,
+        new Promise((_, reject) =>
+            setTimeout(
+                () => reject(new Error('Second upload did not start')),
+                2000
+            )
+        )
+    ]);
+
+    assert.equal(uploadCount, 2);
+    assert.equal(sync.getStatus().revision, '3');
 });
