@@ -15,9 +15,10 @@ const channelInfo = {
     }
 };
 
-const configPath = path.join(__dirname, '../data/autoStatus.json');
+const configPath = process.env.HARLEY_AUTOSTATUS_CONFIG_PATH || path.join(__dirname, '../data/autoStatus.json');
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 const processedStatuses = new Set();
+const processingStatuses = new Set();
 
 function loadConfig() {
     try {
@@ -328,7 +329,8 @@ function chooseCaptionStatusEmoji(caption, allowedEmojis) {
 }
 
 async function reactToStatus(sock, statusMessage, config) {
-    const statusKey = statusMessage?.key;
+    const statusKey = statusMessage?.key ||
+        (statusMessage?.remoteJid === 'status@broadcast' ? statusMessage : null);
 
     if (!config.reactOn) return;
 
@@ -342,91 +344,94 @@ async function reactToStatus(sock, statusMessage, config) {
         return;
     }
 
+    const participant = statusKey.participant || statusKey.remoteJid;
     const caption = getStatusCaption(statusMessage);
+    let emoji = null;
 
-    if (!caption) {
-        console.log('[AutoStatus] Skipped: status has no text caption.');
-        return;
-    }
+    if (caption) {
+        emoji = chooseCaptionStatusEmoji(caption, config.emojis);
 
-    const participant = statusKey.participant;
-
-    if (!participant) {
-        console.log('[AutoStatus] Skipped: status author JID is missing.');
-        return;
-    }
-
-    let emoji = chooseCaptionStatusEmoji(caption, config.emojis);
-
-    if (emoji) {
-        console.log('[AutoStatus] Using an emoji found in the status caption.');
-    } else {
-        emoji = await chooseStatusEmoji(caption, config.emojis);
+        if (!emoji) {
+            emoji = await chooseStatusEmoji(caption, config.emojis);
+        }
 
         if (!emoji) {
             console.log('[AutoStatus] Gemini unavailable; using local caption-based fallback.');
             emoji = chooseFallbackStatusEmoji(caption, config.emojis);
         }
+    } else {
+        emoji = config.emojis[Math.floor(Math.random() * config.emojis.length)];
     }
 
-    if (!emoji) {
-        console.log('[AutoStatus] No valid reaction emoji was selected.');
-        return;
-    }
+    if (!emoji || !config.emojis.includes(emoji)) return;
 
-    await sock.sendMessage(
+    await sock.relayMessage(
         'status@broadcast',
         {
-            react: {
-                text: emoji,
-                key: statusKey
+            reactionMessage: {
+                key: {
+                    remoteJid: 'status@broadcast',
+                    id: statusKey.id,
+                    participant,
+                    fromMe: false
+                },
+                text: emoji
             }
         },
         {
-            statusJidList: [participant]
+            messageId: statusKey.id,
+            statusJidList: [statusKey.remoteJid, participant]
         }
     );
 
     console.log('[AutoStatus] Status reaction sent successfully.');
 }
+
 async function processStatusMessage(sock, statusMessage, config) {
-    const key = statusMessage?.key;
+    const key = statusMessage?.key ||
+        (statusMessage?.remoteJid === 'status@broadcast' ? statusMessage : null);
 
     if (!key?.id || key.remoteJid !== 'status@broadcast') return;
 
     const participant = key.participant || key.remoteJid;
     const uniqueId = `${key.id}:${participant}`;
 
-    if (processedStatuses.has(uniqueId)) return;
+    if (processedStatuses.has(uniqueId) || processingStatuses.has(uniqueId)) return;
 
-    processedStatuses.add(uniqueId);
-    if (processedStatuses.size > 500) {
-        processedStatuses.delete(processedStatuses.values().next().value);
-    }
+    processingStatuses.add(uniqueId);
 
-    if (config.enabled) {
-        try {
-            await sock.readMessages([key]);
-        } catch (error) {
-            if (error.message?.includes('rate-overlimit')) {
-                await new Promise(resolve => setTimeout(resolve, 2000));
-                try {
-                    await sock.readMessages([key]);
-                } catch (retryError) {
-                    console.error('[AutoStatus] Read retry failed:', retryError.message);
+    try {
+        if (config.enabled) {
+            try {
+                await sock.readMessages([key]);
+            } catch (error) {
+                if (error.message?.includes('rate-overlimit')) {
+                    await new Promise(resolve => setTimeout(resolve, 2000));
+                    try {
+                        await sock.readMessages([key]);
+                    } catch (retryError) {
+                        console.error('[AutoStatus] Status view retry failed:', retryError.message);
+                    }
+                } else {
+                    console.error('[AutoStatus] Status view failed:', error.message);
                 }
-            } else {
-                console.error('[AutoStatus] Status view failed:', error.message);
             }
         }
-    }
 
-    if (config.reactOn) {
-        try {
-            await reactToStatus(sock, statusMessage, config);
-        } catch (error) {
-            console.error('[AutoStatus] Reaction failed:', error.message);
+        if (config.reactOn) {
+            try {
+                await reactToStatus(sock, statusMessage, config);
+            } catch (error) {
+                console.error('[AutoStatus] Reaction failed:', error.message);
+            }
         }
+
+        processedStatuses.add(uniqueId);
+        if (processedStatuses.size > 500) {
+            processedStatuses.delete(processedStatuses.values().next().value);
+        }
+    } finally {
+        processingStatuses.delete(uniqueId);
     }
 }
 
@@ -434,13 +439,19 @@ async function handleStatusUpdate(sock, status) {
     try {
         const config = loadConfig();
 
+        // Viewing and reactions remain independently configurable.
         if (!config.enabled && !config.reactOn) return;
 
-        const messages = Array.isArray(status?.messages)
-            ? status.messages
-            : status?.key
-                ? [status]
-                : [];
+        let messages = [];
+
+        if (Array.isArray(status?.messages)) {
+            messages = status.messages;
+
+        } else if (status?.key?.remoteJid === 'status@broadcast') {
+            messages = [status];
+        } else if (status?.remoteJid === 'status@broadcast' && status?.id) {
+            messages = [{ key: status }];
+        }
 
         for (const message of messages) {
             if (message?.key?.remoteJid !== 'status@broadcast') continue;
@@ -452,7 +463,6 @@ async function handleStatusUpdate(sock, status) {
         console.error('[AutoStatus] Status update error:', error.message);
     }
 }
-
 if (!fs.existsSync(configPath)) {
     saveConfig({ enabled: false, reactOn: false, emojis: [] });
 }

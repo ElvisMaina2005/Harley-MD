@@ -237,24 +237,30 @@ async function startXeonBotInc() {
     // Message handling
     XeonBotInc.ev.on('messages.upsert', async chatUpdate => {
         try {
-            const incoming = chatUpdate.messages?.[0];
-            if (incoming?.key?.remoteJid === 'status@broadcast') {
-                console.log('[STATUS-DIAG] Status upsert received:', {
-                    activeSocket: activeSocket === XeonBotInc,
-                    connected,
-                    hasMessage: !!incoming.message,
-                    hasId: !!incoming.key?.id,
-                    type: chatUpdate.type
+            if (activeSocket !== XeonBotInc || !connected) return;
+
+            const statusMessages = (chatUpdate.messages || []).filter(message =>
+                message?.key?.remoteJid === 'status@broadcast' &&
+                message?.key?.id &&
+                message?.message
+            );
+
+            if (statusMessages.length) {
+                await handleStatus(XeonBotInc, {
+                    ...chatUpdate,
+                    messages: statusMessages
                 });
             }
-            if (activeSocket !== XeonBotInc || !connected) return;
-            const mek = chatUpdate.messages?.[0]
-            if (!mek?.message || !mek.key?.id) return
-            mek.message = (Object.keys(mek.message)[0] === 'ephemeralMessage') ? mek.message.ephemeralMessage.message : mek.message
-            if (mek.key && mek.key.remoteJid === 'status@broadcast') {
-                await handleStatus(XeonBotInc, chatUpdate);
-                return;
-            }
+
+            const mek = chatUpdate.messages?.[0];
+            if (!mek?.message || !mek.key?.id) return;
+
+            mek.message = (Object.keys(mek.message)[0] === 'ephemeralMessage')
+                ? mek.message.ephemeralMessage.message
+                : mek.message;
+
+            if (mek.key.remoteJid === 'status@broadcast') return;
+
             const mode = botMode.read();
             if (!botMode.allowsChat(mode,mek.key.remoteJid) && !(mode === 'groups' && mek.key.fromMe && botMode.self(XeonBotInc,mek.key.remoteJid))) return;
             // Antibot must run before BAE5 drop â€” those IDs are exactly other Baileys bots
@@ -518,25 +524,6 @@ async function startXeonBotInc() {
         if (activeSocket === XeonBotInc && connected) await handleGroupParticipantUpdate(XeonBotInc, update);
     });
 
-    XeonBotInc.ev.on('status.update', async (status) => {
-        console.log('[STATUS-DIAG] status.update received', {
-            activeSocket: activeSocket === XeonBotInc,
-            connected,
-            payloadType: Array.isArray(status) ? 'array' : typeof status,
-            keys: status && typeof status === 'object' ? Object.keys(status) : []
-        });
-        if (activeSocket === XeonBotInc && connected) await handleStatus(XeonBotInc, status);
-    });
-
-    XeonBotInc.ev.on('messages.reaction', async (status) => {
-        console.log('[STATUS-DIAG] messages.reaction received', {
-            activeSocket: activeSocket === XeonBotInc,
-            connected,
-            payloadType: Array.isArray(status) ? 'array' : typeof status,
-            keys: status && typeof status === 'object' ? Object.keys(status) : []
-        });
-        if (activeSocket === XeonBotInc && connected) await handleStatus(XeonBotInc, status);
-    });
 
     return XeonBotInc
     } catch (error) {
