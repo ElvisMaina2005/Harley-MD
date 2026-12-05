@@ -198,6 +198,24 @@ test('LID-format status authors are accepted as reaction recipients', async () =
     }, status);
 
     assert.deepEqual(sent[2].statusJidList, ['123456789@lid']);
+    assert.equal(sent[1].reactionMessage.key.participant, '123456789@lid');
+});
+
+test('participantAlt is preferred as the status reaction recipient', async () => {
+    setConfig({ enabled: false, reactOn: true, emojis: ['👍'] });
+
+    const status = makeStatus('LID-WITH-PN-ALT');
+    status.key.participant = '123456789@lid';
+    status.key.participantAlt = '254700000001@s.whatsapp.net';
+
+    let sent;
+
+    await handleStatusUpdate({
+        relayMessage: async (...args) => { sent = args; }
+    }, status);
+
+    assert.deepEqual(sent[2].statusJidList, ['254700000001@s.whatsapp.net']);
+    assert.equal(sent[1].reactionMessage.key.participant, '123456789@lid');
 });
 
 test.after(() => {

@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const axios = require('axios');
 const isOwnerOrSudo = require('../lib/isOwner');
+const { lidToMention } = require('../lib/jidHelper');
 
 const channelInfo = {
     contextInfo: {
@@ -362,6 +363,10 @@ async function reactToStatus(sock, statusMessage, config) {
     }
 
     const participant = statusKey.participant;
+    const recipient = lidToMention([
+        statusKey.participantAlt,
+        participant
+    ]).jid || participant;
 
     if (!isValidStatusAuthorJid(participant)) {
         console.warn(
@@ -409,7 +414,7 @@ async function reactToStatus(sock, statusMessage, config) {
         },
         {
             messageId: statusKey.id,
-            statusJidList: [participant]
+            statusJidList: [recipient]
         }
     );
 
