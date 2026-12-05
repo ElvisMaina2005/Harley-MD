@@ -418,7 +418,7 @@ async function startXeonBotInc() {
             try {
                 const botNumber = XeonBotInc.user.id.split(':')[0] + '@s.whatsapp.net';
                 await XeonBotInc.sendMessage(botNumber, {
-                    text: `[HARLEY-MD] Bot Connected Successfully!\n\nTime: ${new Date().toLocaleString()}\nStatus: Online and Ready!\n\nMake sure to join below channel`,
+                    text: `╭━━━〔 ⚡ HARLEY-MD 〕━━━╮\n\n✅ *Bot Connected Successfully!*\n\n🕒 Time: ${new Date().toLocaleString()}\n🟢 Status: Online and Ready!\n\n📢 Make sure to join our channel!\n\n╰━━━━━━━━━━━━━━━━━━━━╯`,
                     contextInfo: {
                         forwardingScore: 1,
                         isForwarded: true,
