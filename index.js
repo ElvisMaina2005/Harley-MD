@@ -454,6 +454,7 @@ async function startXeonBotInc() {
         }
         
         if (connection === 'close') {
+            const wasConnected = connected;
             connected = false;
             stopDailyGreetings(XeonBotInc);
             stopUpdateNotifier(XeonBotInc);
@@ -463,8 +464,23 @@ async function startXeonBotInc() {
             clearTimeout(pairingTimer);
             activeSocket = null;
             msgRetryCounterCache.close();
-            const statusCode = lastDisconnect?.error?.output?.statusCode;
-            const errMsg = String(lastDisconnect?.error?.message || '');
+            const disconnectError = lastDisconnect?.error;
+            const statusCode = disconnectError?.output?.statusCode;
+            const errMsg = String(disconnectError?.message || '');
+
+            const disconnectDiagnostic = {
+                timestamp: new Date().toISOString(),
+                statusCode: statusCode ?? null,
+                errorName: disconnectError?.name ?? null,
+                message: errMsg.slice(0, 500),
+                wasConnected,
+                boomError: disconnectError?.isBoom ?? null
+            };
+
+            console.warn(
+                '[DISCONNECT DIAGNOSTIC]',
+                JSON.stringify(disconnectDiagnostic, null, 2)
+            );
             const terminal = [401, 403, 411, 440, 500, DisconnectReason.loggedOut, DisconnectReason.connectionReplaced].includes(statusCode) || /conflict|replaced/i.test(errMsg);
             console.log(`Connection closed (status ${statusCode ?? 'unknown'}).`);
             if (shuttingDown) return;
